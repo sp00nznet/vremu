@@ -6,11 +6,10 @@ aim, grab and walk with the mouse and keyboard. The goal is Half-Life: Alyx play
 
 ## Status
 
-v0.1.0-dev, **alpha.** SteamVR runs on vremu: the headset window renders the SteamVR
+v0.1.0, **alpha.** Windows 10/11 only. SteamVR runs on vremu: the headset window renders the SteamVR
 dashboard, both controllers track and point, and an OpenVR test app's frames reach the window.
-The Lab and Half-Life: Alyx both start and render. Playing them with mouse and keyboard is next (ROADMAP). Windows only for input; Linux builds
-but has no mouse/keyboard input yet. macOS is out of reach: Valve dropped SteamVR for macOS in
-2020, and Alyx doesn't run there.
+The Lab and Half-Life: Alyx both start and render. Playing them with mouse and keyboard is next (ROADMAP). Not supported: Linux and macOS
+(Valve dropped SteamVR for macOS in 2020).
 
 ## Screenshots
 
@@ -31,7 +30,9 @@ Half-Life: Alyx's start area (step onto the footprints), running on vremu:
 ### Quick start (Windows)
 
 1. Install Steam, then **SteamVR** from Steam (free).
-2. Download this repo and build it (below), or use a release build when there is one.
+2. Download `vremu-v0.1.0-windows.zip` from
+   [Releases](https://github.com/sp00nznet/vremu/releases/latest) and unzip it somewhere it can
+   stay (SteamVR loads the driver from that folder).
 3. Double-click `Setup.cmd`. It finds SteamVR, offers to install it if it's missing, and
    registers vremu with it.
 4. Start SteamVR. A window opens showing what the "headset" sees; after about 3 seconds
@@ -88,8 +89,8 @@ standing height.
 
 ## Building from source
 
-See Step by step above. Linux: `cmake -S . -B build && cmake --build build` puts
-`driver_vremu.so` in `driver/vremu/bin/linux64`; register with SteamVR's `vrpathreg.sh adddriver`.
+See Step by step above. CI builds every push and makes the release zip from a `v*` tag
+(`.github/workflows/build.yml`).
 
 ## License
 

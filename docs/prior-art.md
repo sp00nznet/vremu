@@ -33,6 +33,12 @@ compositor, input binding UI and controller models for free and runs every Steam
 An OpenXR runtime would only serve OpenXR-native games (OpenComposite, which bridges OpenVR to
 OpenXR, is GPL).
 
+## License audit
+
+mitaudit scan, 2026-12-03, before going public: 8 hits, all triaged. The BSD-3 license text
+(`LICENSES/`), this file and `architecture.md` naming GPL projects as not read (reference only),
+and `red-window.md` mentioning ffmpeg as a capture tool (not linked). Verdict: clean.
+
 ## Test ladder
 
 1. SteamVR Home (comes with SteamVR): the window, head and hands.

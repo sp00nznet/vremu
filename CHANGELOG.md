@@ -2,14 +2,14 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 - SteamVR driver with a desktop-window headset (mono or stereo) and two Vive-wand controllers.
 - Mouse look, hand placement and reach, keyboard buttons and trackpads, room-scale walking, crouch.
 - The driver places the compositor's window itself (SteamVR ignores the reported bounds).
 - `Setup.cmd` / `tools/install.ps1` to register the driver with SteamVR.
-
-### Verified
-- SteamVR dashboard, The Lab and Half-Life: Alyx start and render in the vremu window.
+- Tested: the SteamVR dashboard, The Lab and Half-Life: Alyx start and render in the vremu window.
 
 ### Changed
 - WASD walks the body; the arrow keys drive the left trackpad (game locomotion). Home recenters.

@@ -10,11 +10,11 @@
 
 ## Later
 - Gamepad input (XInput / SDL).
-- Linux mouse/keyboard input (X11, then evdev for Wayland).
 - Raw mouse input instead of cursor recentering.
 - Per-game key profiles (an Alyx profile first).
 - An OpenXR runtime for OpenXR-only games (the OpenVR driver covers SteamVR titles, including Alyx).
 
 ## Out of scope
+- Linux. SteamVR runs there, but vremu is Windows only for now.
 - macOS: no SteamVR on macOS since 2020.
 - Game-specific mods or patches. vremu only pretends to be hardware.

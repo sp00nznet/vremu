@@ -18,6 +18,10 @@ if (-not $vrpathreg) {
     if ($a -eq 'y') { Start-Process 'steam://install/250820' }
     Write-Host "Run this script again once SteamVR has finished installing."; exit 1
 }
-if ($Remove) { & $vrpathreg removedriver $driver; Write-Host "vremu removed from SteamVR." }
-else { & $vrpathreg adddriver $driver; Write-Host "vremu registered. Start SteamVR; press F8 in its window to capture the mouse." }
+if ($Remove) { & $vrpathreg removedriver $driver; Write-Host "vremu removed from SteamVR."; exit 0 }
+# An older copy unzipped somewhere else would load as a second "vremu"; drop those first.
+& $vrpathreg show | Select-String '^\s*vremu : (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } |
+        Where-Object { $_ -ne $driver } | ForEach-Object { & $vrpathreg removedriver $_; Write-Host "Removed older vremu at $_" }
+& $vrpathreg adddriver $driver
+Write-Host "vremu registered. Start SteamVR; press F8 in its window to capture the mouse."
 & $vrpathreg show

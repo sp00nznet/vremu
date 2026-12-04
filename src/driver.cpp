@@ -2,9 +2,9 @@
 // mouse and keyboard, so VR games render into a desktop window. Written against Valve's
 // BSD-3 OpenVR SDK header only (third_party/openvr). Design notes: docs/architecture.md.
 //
-// The headset is a "desktop display" (IsDisplayOnDesktop): SteamVR's compositor draws into an
-// ordinary window at the bounds we report. In mono mode both eyes share the whole window and
-// IPD is 0, so the two eye renders are identical and the window shows one clean flat view.
+// Windows only. The headset is a desktop display in debug display mode: SteamVR's compositor
+// draws into an ordinary window, which PlaceWindow moves into place. In mono mode both eyes
+// share the whole window and IPD is 0, so the window shows one clean flat view.
 #include <openvr_driver.h>
 #include "vmath.h"
 
@@ -14,14 +14,10 @@
 #include <cstdarg>
 #include <algorithm>
 
-#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #define VREMU_EXPORT extern "C" __declspec(dllexport)
-#else
-#define VREMU_EXPORT extern "C" __attribute__((visibility("default")))
-#endif
 
 using namespace vr;
 
@@ -63,7 +59,6 @@ struct Input {
     bool key(int vk) const;
 };
 
-#ifdef _WIN32
 bool Input::key(int vk) const { return captured && (GetAsyncKeyState(vk) & 0x8000); }
 
 // The compositor's window ("Headset Window", in vrcompositor.exe). In debug display mode it
@@ -126,15 +121,6 @@ enum {
     K_UP = VK_UP, K_DOWN = VK_DOWN, K_LEFT = VK_LEFT, K_RIGHT = VK_RIGHT, K_PGUP = VK_PRIOR, K_PGDN = VK_NEXT, K_HOME = VK_HOME,
     M_LEFT = VK_LBUTTON, M_RIGHT = VK_RBUTTON, M_MIDDLE = VK_MBUTTON,
 };
-#else
-// ponytail: Linux input not wired yet (needs X11/evdev). The driver still loads and tracks a
-// still headset, which is enough to prove rendering. ROADMAP: X11 XQueryPointer/XQueryKeymap.
-bool Input::key(int) const { return false; }
-static void PollInput(Input &in) { in.mouseDx = in.mouseDy = 0; }
-static void PlaceWindow(int, int, int, int) {}
-enum { K_W, K_A, K_S, K_D, K_Q, K_E, K_R, K_F, K_Z, K_C, K_I, K_J, K_K, K_L, K_TAB, K_SHIFT,
-       K_SPACE, K_ALT, K_ENTER, K_UP, K_DOWN, K_LEFT, K_RIGHT, K_PGUP, K_PGDN, K_HOME, M_LEFT, M_RIGHT, M_MIDDLE };
-#endif
 
 // ---------------------------------------------------------------- shared state
 

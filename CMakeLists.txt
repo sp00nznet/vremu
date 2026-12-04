@@ -3,12 +3,11 @@ project(vremu CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # for clangd
 
-# The SteamVR driver folder is driver/vremu; the library goes in its bin/<platform> dir.
-if(WIN32)
-  set(VREMU_BIN ${CMAKE_SOURCE_DIR}/driver/vremu/bin/win64)
-else()
-  set(VREMU_BIN ${CMAKE_SOURCE_DIR}/driver/vremu/bin/linux64)
+if(NOT WIN32)
+  message(FATAL_ERROR "vremu is Windows only.")
 endif()
+# The SteamVR driver folder is driver/vremu; the library goes in its bin/win64 dir.
+set(VREMU_BIN ${CMAKE_SOURCE_DIR}/driver/vremu/bin/win64)
 
 add_library(driver_vremu SHARED src/driver.cpp)
 target_include_directories(driver_vremu SYSTEM PRIVATE third_party/openvr)
