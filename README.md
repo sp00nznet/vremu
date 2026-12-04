@@ -8,7 +8,7 @@ aim, grab and walk with the mouse and keyboard. The goal is Half-Life: Alyx play
 
 v0.1.0-dev, **alpha.** SteamVR runs on vremu: the headset window renders the SteamVR
 dashboard, both controllers track and point, and an OpenVR test app's frames reach the window.
-The Lab (Valve, free) starts and renders; playing it, then Half-Life: Alyx, is next (ROADMAP). Windows only for input; Linux builds
+The Lab and Half-Life: Alyx both start and render. Playing them with mouse and keyboard is next (ROADMAP). Windows only for input; Linux builds
 but has no mouse/keyboard input yet. macOS is out of reach: Valve dropped SteamVR for macOS in
 2020, and Alyx doesn't run there.
 
@@ -21,6 +21,10 @@ The SteamVR dashboard in the vremu window, with both emulated Vive wands and the
 The Lab's title room, running on vremu:
 
 ![The Lab in the vremu window](docs/screenshots/the-lab.png)
+
+Half-Life: Alyx's start area (step onto the footprints), running on vremu:
+
+![Half-Life: Alyx in the vremu window](docs/screenshots/alyx-start.png)
 
 ## Getting Started
 

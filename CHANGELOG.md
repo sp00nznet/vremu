@@ -8,6 +8,9 @@
 - The driver places the compositor's window itself (SteamVR ignores the reported bounds).
 - `Setup.cmd` / `tools/install.ps1` to register the driver with SteamVR.
 
+### Verified
+- SteamVR dashboard, The Lab and Half-Life: Alyx start and render in the vremu window.
+
 ### Changed
 - WASD walks the body; the arrow keys drive the left trackpad (game locomotion). Home recenters.
 
