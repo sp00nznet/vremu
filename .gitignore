@@ -1,0 +1,9 @@
+build/
+driver/vremu/bin/
+*.log
+.env
+.vs/
+.vscode/
+CLAUDE.md
+.claude/
+REPO_RULES.md

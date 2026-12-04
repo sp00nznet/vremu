@@ -1,0 +1,4 @@
+vremu includes third-party code:
+
+Path                                 Upstream                                   Version   License
+third_party/openvr/openvr_driver.h   https://github.com/ValveSoftware/openvr    v2.15.6   BSD-3-Clause (LICENSES/openvr-BSD-3-Clause.txt)

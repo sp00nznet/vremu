@@ -1,0 +1,16 @@
+{
+  "driver_vremu": {
+    "enable": true,
+    "windowX": 100,
+    "windowY": 100,
+    "windowWidth": 1280,
+    "windowHeight": 720,
+    "monoView": true,
+    "horizontalFovDegrees": 100.0,
+    "ipdMeters": 0.063,
+    "refreshRate": 90.0,
+    "mouseSensitivity": 0.0025,
+    "headMoveSpeed": 1.5,
+    "standingHeight": 1.7
+  }
+}
