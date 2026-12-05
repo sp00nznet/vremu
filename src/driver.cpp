@@ -13,6 +13,8 @@
 #include <cstring>
 #include <cstdarg>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -82,6 +84,57 @@ static void PlaceWindow(int x, int y, int w, int h) {
     Log("vremu: placed headset window at %d,%d %dx%d\n", x, y, w, h);
 }
 
+// Mouse movement comes from raw input: device counts, before Windows applies pointer
+// acceleration. Reading the cursor instead (v0.1.0) turned ordinary moves into 3x jumps that
+// pinned the view to the floor or sky, lost moves that landed between read and recenter, and
+// broke on mixed-DPI desktops. A message-only window on its own thread receives WM_INPUT
+// even while another window has focus (RIDEV_INPUTSINK).
+static std::atomic<long> g_rawDx{0}, g_rawDy{0};
+static std::atomic<DWORD> g_rawThreadId{0};
+static std::thread g_rawThread;
+
+static LRESULT CALLBACK RawWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INPUT) {
+        RAWINPUT ri;
+        UINT size = sizeof ri;
+        if (GetRawInputData(HRAWINPUT(lp), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            // ponytail: absolute devices (pen tablets, remote desktop) are ignored; map them to
+            // deltas if anyone needs them.
+            g_rawDx += ri.data.mouse.lLastX;
+            g_rawDy += ri.data.mouse.lLastY;
+        }
+    }
+    return DefWindowProcW(hw, msg, wp, lp);
+}
+
+static void StartRawMouse() {
+    g_rawThread = std::thread([] {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = RawWndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"vremu_rawmouse";
+        RegisterClassW(&wc);
+        HWND hw = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+        RAWINPUTDEVICE dev{0x01, 0x02, RIDEV_INPUTSINK, hw};  // generic desktop / mouse
+        if (!hw || !RegisterRawInputDevices(&dev, 1, sizeof dev))
+            Log("vremu: raw mouse input unavailable (error %lu); mouse look is off\n", GetLastError());
+        g_rawThreadId = GetCurrentThreadId();
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        if (hw) DestroyWindow(hw);
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    });
+}
+
+static void StopRawMouse() {
+    if (!g_rawThread.joinable()) return;
+    while (!g_rawThreadId) std::this_thread::yield();
+    PostThreadMessageW(g_rawThreadId, WM_QUIT, 0, 0);
+    g_rawThread.join();
+    g_rawThreadId = 0;
+}
+
 static void PollInput(Input &in) {
     static bool f8Was = false;
     bool f8 = GetAsyncKeyState(VK_F8) & 0x8000;
@@ -89,36 +142,23 @@ static void PollInput(Input &in) {
         in.captured = !in.captured;
         Log("vremu: mouse %s\n", in.captured ? "captured (F8 to release)" : "released");
     }
-    static bool wasCaptured = false;
-    static POINT ref{};  // where the cursor actually sat after our last recenter
     f8Was = f8;
-    in.mouseDx = in.mouseDy = 0;
-    if (!in.captured) { wasCaptured = false; return; }
-    // ponytail: cursor recentering, not raw input. Raw input needs a window of our own in
-    // vrserver; switch if fast flicks ever clip at the screen edge. Recentering on the headset
-    // window keeps clicks landing in it.
-    // Physical pixels, and the delta is measured from where the cursor really landed, not where
-    // we asked: on mixed-DPI desktops (4K at 200% next to 1080p) SetCursorPos can land a pixel
-    // off, and measuring from the target turned that into a constant spin toward the floor.
+    // Always drain, so movement made while released doesn't land all at once on capture.
+    in.mouseDx = g_rawDx.exchange(0);
+    in.mouseDy = g_rawDy.exchange(0);
+    if (!in.captured) { in.mouseDx = in.mouseDy = 0; return; }
+    // Keep the cursor parked on the headset window so clicks land there, not on the desktop.
     auto oldCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     RECT r{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     if (g_headset) GetWindowRect(g_headset, &r);
-    POINT p, c{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
-    GetCursorPos(&p);
-    if (wasCaptured) {
-        in.mouseDx = p.x - ref.x;
-        in.mouseDy = p.y - ref.y;
-    }
-    SetCursorPos(c.x, c.y);
-    GetCursorPos(&ref);
+    SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     SetThreadDpiAwarenessContext(oldCtx);
-    wasCaptured = true;
 }
 enum {
     K_W = 'W', K_A = 'A', K_S = 'S', K_D = 'D', K_Q = 'Q', K_E = 'E', K_R = 'R', K_F = 'F',
     K_Z = 'Z', K_C = 'C', K_I = 'I', K_J = 'J', K_K = 'K', K_L = 'L',
     K_TAB = VK_TAB, K_SHIFT = VK_LSHIFT, K_SPACE = VK_SPACE, K_ALT = VK_LMENU, K_ENTER = VK_RETURN,
-    K_UP = VK_UP, K_DOWN = VK_DOWN, K_LEFT = VK_LEFT, K_RIGHT = VK_RIGHT, K_PGUP = VK_PRIOR, K_PGDN = VK_NEXT, K_HOME = VK_HOME,
+    K_UP = VK_UP, K_DOWN = VK_DOWN, K_LEFT = VK_LEFT, K_RIGHT = VK_RIGHT, K_PGUP = VK_PRIOR, K_PGDN = VK_NEXT, K_HOME = VK_HOME, K_ESC = VK_ESCAPE,
     M_LEFT = VK_LBUTTON, M_RIGHT = VK_RBUTTON, M_MIDDLE = VK_MBUTTON,
 };
 
@@ -327,10 +367,12 @@ public:
         VRServerDriverHost()->TrackedDeviceAdded("vremu-left", TrackedDeviceClass_Controller, wand[0]);
         VRServerDriverHost()->TrackedDeviceAdded("vremu-right", TrackedDeviceClass_Controller, wand[1]);
         last = std::chrono::steady_clock::now();
+        StartRawMouse();
         Log("vremu: ready. Press F8 to capture the mouse.\n");
         return VRInitError_None;
     }
     void Cleanup() override {
+        StopRawMouse();
         delete hmd; delete wand[0]; delete wand[1];
         hmd = nullptr; wand[0] = wand[1] = nullptr;
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
@@ -400,9 +442,10 @@ public:
         // Q grip, Tab menu.
         float lx = float(in.key(K_RIGHT) - in.key(K_LEFT)), ly = float(in.key(K_UP) - in.key(K_DOWN));
         wand[0]->Buttons(false, in.key(K_TAB), in.key(K_Q), in.key(K_E), lx, ly, in.key(K_SHIFT));
-        // Right wand: LMB trigger, RMB grip, IJKL trackpad, MMB/Space pad click, Enter menu.
+        // Right wand: LMB trigger, RMB grip, IJKL trackpad, MMB/Space pad click, Enter menu,
+        // Esc system button (opens and closes the SteamVR dashboard).
         float rx = float(in.key(K_L) - in.key(K_J)), ry = float(in.key(K_I) - in.key(K_K));
-        wand[1]->Buttons(false, in.key(K_ENTER), in.key(M_RIGHT), in.key(M_LEFT), rx, ry,
+        wand[1]->Buttons(in.key(K_ESC), in.key(K_ENTER), in.key(M_RIGHT), in.key(M_LEFT), rx, ry,
                          in.key(M_MIDDLE) || in.key(K_SPACE));
 
         auto host = VRServerDriverHost();

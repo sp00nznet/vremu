@@ -4,6 +4,13 @@
 
 ### Added
 - README: tested-games table (King Kaiju and Pierhead Arcade work).
+- Esc presses the right controller's system button, which opens and closes the SteamVR
+  dashboard. While the dashboard is open, games get no input.
+
+### Fixed
+- Mouse look reads raw mouse input. Reading the cursor picked up Windows pointer
+  acceleration (about 3x), which snapped the view to the floor or sky, so menus were placed
+  overhead and looked upside down; it also lost movement and misbehaved on mixed-DPI desktops.
 
 ## [0.1.0] - 2026-12-03
 

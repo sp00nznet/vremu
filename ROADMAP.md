@@ -10,7 +10,6 @@
 
 ## Later
 - Gamepad input (XInput / SDL).
-- Raw mouse input instead of cursor recentering.
 - Per-game key profiles (an Alyx profile first).
 - An OpenXR runtime for OpenXR-only games (the OpenVR driver covers SteamVR titles, including Alyx).
 

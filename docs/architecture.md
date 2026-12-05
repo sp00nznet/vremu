@@ -32,9 +32,11 @@ center of the screen is what you hit.
 
 ## Input
 
-Windows: `GetAsyncKeyState` and cursor recentering, polled inside vrserver. That works across
-processes without a window of our own; the cost is that fast flicks can clip at the screen
-edge (raw input is on the ROADMAP). All input is ignored until F8 captures the mouse.
+Windows: `GetAsyncKeyState` for keys and buttons, polled inside vrserver, and raw input for
+mouse movement: a message-only window on its own thread registers for WM_INPUT with
+`RIDEV_INPUTSINK`, so it gets device counts (no pointer acceleration) whichever window has
+focus. The cursor is still parked on the headset window so clicks land there. All input is
+ignored until F8 captures the mouse.
 
 ## Where the knowledge came from
 

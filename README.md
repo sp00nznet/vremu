@@ -82,12 +82,18 @@ headset, unplug it or SteamVR may pick it over vremu.
 | Middle click or Space | Right trackpad click |
 | I J K L | Right trackpad |
 | Enter | Right menu button |
+| Esc | System button: opens and closes the SteamVR dashboard |
 | Arrow keys | Left trackpad (the game's own locomotion: smooth move or teleport) |
 | Shift | Left trackpad click |
 | E / Q | Left trigger / left grip |
 | Tab | Left menu button |
 
 vremu also gives SteamVR a ready-made 4x4 m play area, so SteamVR never asks for room setup.
+
+If the game ignores the trigger, the SteamVR dashboard is probably open somewhere around you
+(SteamVR opens it on its own at times, and while it is open the game gets no input): press Esc.
+If a menu ended up above or below you, press Home to look straight ahead again, then Esc twice
+to bring the dashboard back in front of you.
 
 The controllers are reported as Vive wands, so each game's own wand bindings apply, and
 SteamVR's controller binding screen can remap any of it.
