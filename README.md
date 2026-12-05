@@ -75,7 +75,7 @@ headset, unplug it or SteamVR may pick it over vremu.
 |---|---|
 | F8 | Capture / release the mouse. Nothing reaches the game while released. |
 | Mouse | Look (both hands follow your aim) |
-| W A S D | Walk (your body moves, as in room-scale VR) |
+| W A S D | Move with the game's own locomotion (left trackpad): climbs stairs, stops at walls |
 | C | Crouch toggle. PgUp / PgDn: standing height |
 | Home | Back to the middle of the play area, looking ahead |
 | Hold Alt + mouse | Move the right hand. Hold Z + mouse: the left hand |
@@ -85,10 +85,13 @@ headset, unplug it or SteamVR may pick it over vremu.
 | I J K L | Right trackpad |
 | Enter | Right menu button |
 | Esc | System button: opens and closes the SteamVR dashboard |
-| Arrow keys | Left trackpad (the game's own locomotion: smooth move or teleport) |
+| Arrow keys | Step around the 4x4 m room (room-scale: no walls, no stairs; for small moves) |
 | Shift | Left trackpad click |
 | E / Q | Left trigger / left grip |
 | Tab | Left menu button |
+
+In Half-Life: Alyx, set Options > Movement to continuous so WASD walks; in its default
+teleport mode the left trackpad aims a teleport instead.
 
 Every key above can be rebound: release the mouse (F8), then **Controls > Key bindings** in
 the window's menu. Pick an action, press Change, press the new key or mouse button. The

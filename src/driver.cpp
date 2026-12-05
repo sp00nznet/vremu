@@ -64,18 +64,19 @@ static bool SettingB(const char *key, bool fallback) {
 
 // ---------------------------------------------------------------- input
 
-// Key bindings. The game loop asks about actions (K_W is "walk forward", whatever key that is
+// Key bindings. The game loop asks about actions (R_FWD is "step forward in the room", whatever key that is
 // bound to). Rebound in the window's Controls > Key bindings, saved as driver_vremu/key_<id>.
 // F8 (capture) and F11 (fullscreen) are fixed, so a bad binding can't lock you in.
 enum {
-    K_W, K_S, K_A, K_D, K_C, K_PGUP, K_PGDN, K_HOME, K_ALT, K_Z, K_R, K_F,
+    R_FWD, R_BACK, R_LEFT, R_RIGHT, K_C, K_PGUP, K_PGDN, K_HOME, K_ALT, K_Z, K_R, K_F,
     M_LEFT, M_RIGHT, M_MIDDLE, K_SPACE, K_I, K_K, K_J, K_L, K_ENTER, K_ESC,
-    K_UP, K_DOWN, K_LEFT, K_RIGHT, K_SHIFT, K_E, K_Q, K_TAB, K_COUNT
+    P_UP, P_DOWN, P_LEFT, P_RIGHT, K_SHIFT, K_E, K_Q, K_TAB, K_COUNT
 };
 struct Key { const char *id; const wchar_t *what; int def; std::atomic<int> vk; };
 static Key g_keys[K_COUNT] = {
-    {"walkForward", L"Walk forward", 'W'}, {"walkBack", L"Walk back", 'S'},
-    {"stepLeft", L"Step left", 'A'}, {"stepRight", L"Step right", 'D'},
+    // Arrows walk your body around the 4x4 m room (room-scale: no walls, no stairs).
+    {"roomForward", L"Room: step forward", VK_UP}, {"roomBack", L"Room: step back", VK_DOWN},
+    {"roomLeft", L"Room: step left", VK_LEFT}, {"roomRight", L"Room: step right", VK_RIGHT},
     {"crouch", L"Crouch (toggle)", 'C'}, {"taller", L"Stand taller", VK_PRIOR}, {"shorter", L"Stand shorter", VK_NEXT},
     {"recenter", L"Recenter view", VK_HOME},
     {"moveRightHand", L"Hold: mouse moves the right hand", VK_LMENU}, {"moveLeftHand", L"Hold: mouse moves the left hand", 'Z'},
@@ -85,8 +86,9 @@ static Key g_keys[K_COUNT] = {
     {"rightPadUp", L"Right trackpad up", 'I'}, {"rightPadDown", L"Right trackpad down", 'K'},
     {"rightPadLeft", L"Right trackpad left", 'J'}, {"rightPadRight", L"Right trackpad right", 'L'},
     {"rightMenu", L"Right menu button", VK_RETURN}, {"system", L"System button (SteamVR dashboard)", VK_ESCAPE},
-    {"leftPadUp", L"Left trackpad up (game movement)", VK_UP}, {"leftPadDown", L"Left trackpad down", VK_DOWN},
-    {"leftPadLeft", L"Left trackpad left", VK_LEFT}, {"leftPadRight", L"Left trackpad right", VK_RIGHT},
+    // WASD is the game's own movement (left trackpad), which climbs stairs and stops at walls.
+    {"moveForward", L"Move forward (left trackpad up)", 'W'}, {"moveBack", L"Move back (left trackpad down)", 'S'},
+    {"moveLeft", L"Move left (left trackpad left)", 'A'}, {"moveRight", L"Move right (left trackpad right)", 'D'},
     {"leftPadClick", L"Left trackpad click", VK_LSHIFT}, {"leftTrigger", L"Left trigger", 'E'},
     {"leftGrip", L"Left grip", 'Q'}, {"leftMenu", L"Left menu button", VK_TAB},
 };
@@ -881,13 +883,13 @@ public:
         // Home: stand back up at the center of the play area, looking ahead.
         if (in.key(K_HOME)) { body.head.x = body.head.z = 0; body.yaw = body.pitch = 0; }
 
-        // WASD / PgUp / PgDn: physically walk the body (room-scale), so it works in every game
+        // Arrows / PgUp / PgDn: physically walk the body (room-scale), so it works in every game
         // and in the SteamVR dashboard. C toggles crouch.
         static bool cWas = false;
         bool c = in.key(K_C);
         if (c && !cWas) body.crouched = !body.crouched;
         cWas = c;
-        V3 step{double(in.key(K_D) - in.key(K_A)), 0, double(in.key(K_S) - in.key(K_W))};
+        V3 step{double(in.key(R_RIGHT) - in.key(R_LEFT)), 0, double(in.key(R_BACK) - in.key(R_FWD))};
         step = rotate(body.yaw, 0, step);
         body.head.x += step.x * moveSpeed * dt;
         body.head.z += step.z * moveSpeed * dt;
@@ -907,9 +909,10 @@ public:
             wand[i]->pose = MakePose(pos, quat(hy, hp));
         }
 
-        // Left wand: arrows = trackpad (the game's own locomotion), Shift = pad click, E trigger,
+        // Left wand: WASD = trackpad (the game's own locomotion), Shift = pad click, E trigger,
         // Q grip, Tab menu.
-        float lx = float(in.key(K_RIGHT) - in.key(K_LEFT)), ly = float(in.key(K_UP) - in.key(K_DOWN));
+        float lx = float(in.key(P_RIGHT) - in.key(P_LEFT)), ly = float(in.key(P_UP) - in.key(P_DOWN));
+        if (lx && ly) { lx *= 0.7071f; ly *= 0.7071f; }  // diagonals stay on the pad's unit circle
         wand[0]->Buttons(false, in.key(K_TAB), in.key(K_Q), in.key(K_E), lx, ly, in.key(K_SHIFT));
         // Right wand: LMB trigger, RMB grip, IJKL trackpad, MMB/Space pad click, Enter menu,
         // Esc system button (opens and closes the SteamVR dashboard).

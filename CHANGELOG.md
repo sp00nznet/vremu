@@ -11,6 +11,11 @@
 - Esc presses the right controller's system button, which opens and closes the SteamVR
   dashboard. While the dashboard is open, games get no input.
 
+### Changed
+- WASD now drives the game's own movement (left trackpad), which climbs stairs and stops at
+  walls; the arrow keys take over room-scale stepping. Walking far in room-scale went through
+  walls and never climbed stairs (Half-Life: Alyx left you too low to reach things).
+
 ### Fixed
 - The headset is now a virtual display that draws its own window, with frame timing from
   vremu's own clock. In SteamVR's debug display mode the compositor timed frames off the
