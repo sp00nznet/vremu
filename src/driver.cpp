@@ -2,9 +2,10 @@
 // mouse and keyboard, so VR games render into a desktop window. Written against Valve's
 // BSD-3 OpenVR SDK header only (third_party/openvr). Design notes: docs/architecture.md.
 //
-// Windows only. The headset is a desktop display in debug display mode: SteamVR's compositor
-// draws into an ordinary window, which PlaceWindow moves into place. In mono mode both eyes
-// share the whole window and IPD is 0, so the window shows one clean flat view.
+// Windows only. The headset is a virtual display (IVRVirtualDisplay, as wireless headsets do):
+// SteamVR's compositor hands each finished frame to the driver, which copies it into its own
+// window, and the driver's clock, not a monitor's vsync, sets the frame timing. In mono mode
+// both eyes share the whole window and IPD is 0, so the window shows one clean flat view.
 #include <openvr_driver.h>
 #include "vmath.h"
 #include "hand_simulation.h"  // Valve sample (third_party/openvr-samples): finger bones from curls
@@ -21,6 +22,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#include <mutex>
+#include <unordered_map>
+using Microsoft::WRL::ComPtr;
 #define VREMU_EXPORT extern "C" __declspec(dllexport)
 
 using namespace vr;
@@ -65,25 +72,17 @@ struct Input {
 
 bool Input::key(int vk) const { return captured && (GetAsyncKeyState(vk) & 0x8000); }
 
-// The compositor's window ("Headset Window", in vrcompositor.exe). In debug display mode it
-// ignores GetWindowBounds and opens at half size, centered on the main screen, so we place it
-// ourselves: once per new window, 3 s after it appears (resizing it while it is still starting
-// up leaves it with a garbage height). After that the user can move it freely.
-static HWND g_headset = nullptr;
-static void PlaceWindow(int x, int y, int w, int h) {
-    static HWND seen = nullptr;
-    static std::chrono::steady_clock::time_point seenAt;
-    static int tick = 0;
-    if (++tick % 30) return;  // ~3 times a second is plenty
-    HWND hw = FindWindowW(nullptr, L"Headset Window");
-    g_headset = hw;
-    if (!hw || hw == seen) return;
-    static HWND pending = nullptr;
-    if (hw != pending) { pending = hw; seenAt = std::chrono::steady_clock::now(); return; }
-    if (std::chrono::steady_clock::now() - seenAt < std::chrono::seconds(3)) return;
-    SetWindowPos(hw, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-    seen = hw;
-    Log("vremu: placed headset window at %d,%d %dx%d\n", x, y, w, h);
+// The headset window, ours: the headset's frames are copied into it (Hmd::Present). It lives
+// on the window thread below, together with the raw-mouse window. Closing it does nothing;
+// it goes away with SteamVR.
+static std::atomic<HWND> g_headset{nullptr};
+static std::atomic<bool> g_captured{false};  // hide the cursor over the window while captured
+
+static LRESULT CALLBACK HeadsetWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CLOSE) return 0;
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_SETCURSOR && g_captured && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+    return DefWindowProcW(hw, msg, wp, lp);
 }
 
 // Mouse movement comes from raw input: device counts, before Windows applies pointer
@@ -110,22 +109,45 @@ static LRESULT CALLBACK RawWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hw, msg, wp, lp);
 }
 
-static void StartRawMouse() {
-    g_rawThread = std::thread([] {
+// One thread owns both windows: the headset window (client area w x h at x,y, in physical
+// pixels) and the message-only raw-mouse window.
+static void StartWindows(int x, int y, int w, int h) {
+    g_rawThread = std::thread([=] {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
         wc.lpfnWndProc = RawWndProc;
-        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hInstance = inst;
         wc.lpszClassName = L"vremu_rawmouse";
         RegisterClassW(&wc);
-        HWND hw = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+        HWND hw = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
         RAWINPUTDEVICE dev{0x01, 0x02, RIDEV_INPUTSINK, hw};  // generic desktop / mouse
         if (!hw || !RegisterRawInputDevices(&dev, 1, sizeof dev))
             Log("vremu: raw mouse input unavailable (error %lu); mouse look is off\n", GetLastError());
+
+        WNDCLASSW hc{};
+        hc.lpfnWndProc = HeadsetWndProc;
+        hc.hInstance = inst;
+        hc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
+        hc.lpszClassName = L"vremu_headset";
+        RegisterClassW(&hc);
+        RECT r{x, y, x + w, y + h};
+        AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
+        g_headset = CreateWindowExW(0, hc.lpszClassName, L"Headset Window", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                    r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+        if (!g_headset) Log("vremu: headset window failed (error %lu)\n", GetLastError());
+        // SteamVR starts vrserver hidden, and Windows applies that to the process's first
+        // ShowWindow; the second one is ours.
+        ShowWindow(g_headset, SW_SHOWNOACTIVATE);
+        ShowWindow(g_headset, SW_SHOWNOACTIVATE);
+
         g_rawThreadId = GetCurrentThreadId();
         MSG m;
-        while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+        if (HWND head = g_headset.exchange(nullptr)) DestroyWindow(head);
         if (hw) DestroyWindow(hw);
-        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        UnregisterClassW(hc.lpszClassName, inst);
+        UnregisterClassW(wc.lpszClassName, inst);
     });
 }
 
@@ -142,6 +164,7 @@ static void PollInput(Input &in) {
     bool f8 = GetAsyncKeyState(VK_F8) & 0x8000;
     if (f8 && !f8Was) {
         in.captured = !in.captured;
+        g_captured = in.captured;
         Log("vremu: mouse %s\n", in.captured ? "captured (F8 to release)" : "released");
     }
     f8Was = f8;
@@ -189,8 +212,28 @@ static DriverPose_t MakePose(V3 pos, Q4 q) {
 
 // ---------------------------------------------------------------- headset
 
-class Hmd : public ITrackedDeviceServerDriver, public IVRDisplayComponent {
+static DXGI_FORMAT SwapFormat(DXGI_FORMAT f) {  // flip swap chains take no sRGB or typeless formats
+    switch (f) {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS: return DXGI_FORMAT_R10G10B10A2_UNORM;
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    default: return f;
+    }
+}
+
+class Hmd : public ITrackedDeviceServerDriver, public IVRDisplayComponent, public IVRVirtualDisplay {
 public:
+    // Virtual display: the compositor's frames land on this device, then in our window.
+    ComPtr<ID3D11Device> dev;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<IDXGISwapChain1> swap;
+    D3D11_TEXTURE2D_DESC swapDesc{};
+    std::unordered_map<SharedTextureHandle_t, ComPtr<ID3D11Texture2D>> frames;
+    std::mutex mu;
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+
     uint32_t id = k_unTrackedDeviceIndexInvalid;
     VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle;
     int wx, wy, ww, wh, rw, rh;
@@ -204,9 +247,7 @@ public:
         rw = SettingI("renderWidth", mono ? ww : ww / 2); rh = SettingI("renderHeight", wh);
         fovDeg = SettingF("horizontalFovDegrees", 100);
         ipd = mono ? 0.0f : SettingF("ipdMeters", 0.063f);
-        // 0 = the refresh rate of the monitor under the window. The compositor presents at the
-        // monitor's rate; claiming more (90 on a 60 Hz screen) makes Half-Life: Alyx stop
-        // submitting after its first frame, leaving SteamVR to warp that one stale frame.
+        // 0 = the refresh rate of the monitor under the window, so frames reach the screen evenly.
         hz = SettingF("refreshRate", 0);
         if (hz <= 0) hz = MonitorHz(wx, wy, ww, wh);
     }
@@ -244,10 +285,33 @@ public:
         VRProperties()->SetFloatProperty(c, Prop_DisplayFrequency_Float, hz);
         VRProperties()->SetFloatProperty(c, Prop_SecondsFromVsyncToPhotons_Float, 0.011f);
         VRProperties()->SetFloatProperty(c, Prop_UserHeadToEyeDepthMeters_Float, 0.0f);
-        // Debug display mode: the compositor draws into a plain movable window. Without it a
-        // desktop "headset" window is solid red (found 2026-12-03; docs/red-window.md).
+        // Virtual display, not SteamVR's debug display mode: in debug mode the compositor times
+        // frames off the monitor under its window, and on a real 60 Hz NVIDIA monitor that timing
+        // fell apart (one present every ~300 ms; Half-Life: Alyx then drew a frame only now and
+        // then, and SteamVR warped the stale one: a flat, stretched, upside-down-behind-you menu).
         VRProperties()->SetBoolProperty(c, Prop_IsOnDesktop_Bool, false);
-        VRProperties()->SetBoolProperty(c, Prop_DisplayDebugMode_Bool, true);
+        // Render on the GPU with the most memory and tell the compositor to use the same one, so
+        // its frames can be opened here (a laptop's integrated GPU would otherwise compete).
+        ComPtr<IDXGIFactory1> fac;
+        ComPtr<IDXGIAdapter1> best, a;
+        SIZE_T most = 0;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&fac))))
+            for (UINT i = 0; fac->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
+                DXGI_ADAPTER_DESC1 d;
+                if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.DedicatedVideoMemory > most) {
+                    most = d.DedicatedVideoMemory;
+                    best = a;
+                }
+            }
+        DXGI_ADAPTER_DESC1 ad{};
+        if (best && SUCCEEDED(best->GetDesc1(&ad)) &&
+            SUCCEEDED(D3D11CreateDevice(best.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, nullptr, &ctx))) {
+            VRProperties()->SetUint64Property(c, Prop_GraphicsAdapterLuid_Uint64,
+                                              (uint64_t(uint32_t(ad.AdapterLuid.HighPart)) << 32) | ad.AdapterLuid.LowPart);
+            Log("vremu: GPU %ls\n", ad.Description);
+        } else {
+            Log("vremu: no D3D11 device; the headset window will stay black\n");
+        }
         // A ready-made play area, so SteamVR never sends the user to room setup: a 4x4 m standing
         // space centered on the origin, under our own universe id, with the walls hidden.
         // Format: SteamVR's chaperone_info.vrchap. Our raw poses are already floor-relative,
@@ -281,14 +345,16 @@ public:
     void Deactivate() override { id = k_unTrackedDeviceIndexInvalid; }
     void EnterStandby() override {}
     void *GetComponent(const char *name) override {
-        return std::strcmp(name, IVRDisplayComponent_Version) == 0 ? static_cast<IVRDisplayComponent *>(this) : nullptr;
+        if (std::strcmp(name, IVRDisplayComponent_Version) == 0) return static_cast<IVRDisplayComponent *>(this);
+        if (std::strcmp(name, IVRVirtualDisplay_Version) == 0) return static_cast<IVRVirtualDisplay *>(this);
+        return nullptr;
     }
     void DebugRequest(const char *, char *resp, uint32_t size) override { if (size) resp[0] = 0; }
     DriverPose_t GetPose() override { return pose; }
 
     // IVRDisplayComponent
     void GetWindowBounds(int32_t *x, int32_t *y, uint32_t *w, uint32_t *h) override { *x = wx; *y = wy; *w = ww; *h = wh; }
-    bool IsDisplayOnDesktop() override { return true; }
+    bool IsDisplayOnDesktop() override { return false; }
     bool IsDisplayRealDisplay() override { return false; }
     void GetRecommendedRenderTargetSize(uint32_t *w, uint32_t *h) override { *w = rw; *h = rh; }
     void GetEyeOutputViewport(EVREye eye, uint32_t *x, uint32_t *y, uint32_t *w, uint32_t *h) override {
@@ -312,6 +378,73 @@ public:
         out->v[0] = u; out->v[1] = v;
         return true;
     }
+
+    // IVRVirtualDisplay. The compositor renders into a shared texture and hands it over here.
+    void Present(const PresentInfo_t *info, uint32_t) override {
+        std::lock_guard<std::mutex> lock(mu);
+        HWND hw = g_headset;
+        if (!dev || !hw) return;
+        auto &tex = frames[info->backbufferTextureHandle];
+        if (!tex && FAILED(dev->OpenSharedResource(HANDLE(info->backbufferTextureHandle), IID_PPV_ARGS(&tex)))) {
+            static bool told = false;
+            if (!told) Log("vremu: can't open the compositor's frame (wrong GPU?)\n");
+            told = true;
+            frames.erase(info->backbufferTextureHandle);
+            return;
+        }
+        if (frames.size() > 16) frames.clear();  // ponytail: the compositor reuses a few; drop stale ones
+        D3D11_TEXTURE2D_DESC d;
+        tex->GetDesc(&d);
+        if (!swap || d.Width != swapDesc.Width || d.Height != swapDesc.Height || d.Format != swapDesc.Format) {
+            swap.Reset();
+            ComPtr<IDXGIDevice> dd;
+            ComPtr<IDXGIAdapter> ad;
+            ComPtr<IDXGIFactory2> f;
+            DXGI_SWAP_CHAIN_DESC1 sd{};
+            sd.Width = d.Width;
+            sd.Height = d.Height;
+            sd.Format = SwapFormat(d.Format);
+            sd.SampleDesc.Count = 1;
+            sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            sd.BufferCount = 2;
+            sd.Scaling = DXGI_SCALING_STRETCH;  // the window may be resized freely
+            sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            if (FAILED(dev.As(&dd)) || FAILED(dd->GetAdapter(&ad)) || FAILED(ad->GetParent(IID_PPV_ARGS(&f))) ||
+                FAILED(f->CreateSwapChainForHwnd(dev.Get(), hw, &sd, nullptr, nullptr, &swap))) {
+                Log("vremu: swap chain failed (%ux%u format %d)\n", d.Width, d.Height, int(d.Format));
+                return;
+            }
+            f->MakeWindowAssociation(hw, DXGI_MWA_NO_ALT_ENTER);
+            swapDesc = d;
+            Log("vremu: showing %ux%u frames (format %d)\n", d.Width, d.Height, int(d.Format));
+        }
+        ComPtr<IDXGIKeyedMutex> km;
+        tex.As(&km);
+        if (km && km->AcquireSync(0, 100) != S_OK) return;
+        ComPtr<ID3D11Texture2D> back;
+        if (SUCCEEDED(swap->GetBuffer(0, IID_PPV_ARGS(&back)))) ctx->CopyResource(back.Get(), tex.Get());
+        if (km) km->ReleaseSync(0);
+        swap->Present(0, 0);  // no vsync wait: our own clock paces the compositor
+    }
+    // "Scanout" starts at the next tick of our clock.
+    void WaitForPresent() override {
+        float since;
+        uint64_t n;
+        GetTimeSinceLastVsync(&since, &n);
+        LARGE_INTEGER due;
+        due.QuadPart = -LONGLONG((1.0 / hz - since) * 1e7);  // relative, 100 ns units
+        if (timer && due.QuadPart < 0 && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer, 100);
+    }
+    bool GetTimeSinceLastVsync(float *since, uint64_t *frame) override {
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), period = 1.0 / hz;
+        uint64_t n = uint64_t(t / period);
+        *since = float(t - double(n) * period);
+        *frame = n;
+        return true;
+    }
+
+    ~Hmd() { if (timer) CloseHandle(timer); }
 
     DriverPose_t pose = MakePose({0, 1.7, 0}, {1, 0, 0, 0});
 };
@@ -416,13 +549,13 @@ public:
         VRServerDriverHost()->TrackedDeviceAdded("vremu-left", TrackedDeviceClass_Controller, wand[0]);
         VRServerDriverHost()->TrackedDeviceAdded("vremu-right", TrackedDeviceClass_Controller, wand[1]);
         last = std::chrono::steady_clock::now();
-        StartRawMouse();
+        StartWindows(hmd->wx, hmd->wy, hmd->ww, hmd->wh);
         Log("vremu: ready. Press F8 to capture the mouse.\n");
         return VRInitError_None;
     }
     void Cleanup() override {
+        delete hmd; delete wand[0]; delete wand[1];  // the swap chain goes before its window
         StopRawMouse();
-        delete hmd; delete wand[0]; delete wand[1];
         hmd = nullptr; wand[0] = wand[1] = nullptr;
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
@@ -439,7 +572,6 @@ public:
         VREvent_t ev;
         while (VRServerDriverHost()->PollNextEvent(&ev, sizeof ev)) {}
 
-        PlaceWindow(hmd->wx, hmd->wy, hmd->ww, hmd->wh);
         PollInput(input);
         const Input &in = input;
 

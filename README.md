@@ -45,8 +45,8 @@ Half-Life: Alyx's start area (step onto the footprints), running on vremu:
    stay (SteamVR loads the driver from that folder).
 3. Double-click `Setup.cmd`. It finds SteamVR, offers to install it if it's missing, and
    registers vremu with it.
-4. Start SteamVR. A window opens showing what the "headset" sees; after about 3 seconds
-   vremu moves it to its configured place and size (1280x720 at 100,100).
+4. Start SteamVR. A window opens showing what the "headset" sees, at its configured place
+   and size (1280x720 at 100,100).
 5. Click into the window and press **F8** to capture the mouse. Press F8 again to let go.
 
 ### Step by step

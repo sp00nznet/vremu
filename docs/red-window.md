@@ -1,4 +1,7 @@
-# The red headset window, and why vremu uses debug display mode
+# The red headset window, and why vremu used debug display mode
+
+History: since 2026-12-04 vremu is a virtual display and draws its own window
+(docs/architecture.md), so none of this applies any more.
 
 Found 2026-12-03 on SteamVR (fresh install), Windows 11, RTX 5070.
 

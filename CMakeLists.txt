@@ -12,6 +12,7 @@ set(VREMU_BIN ${CMAKE_SOURCE_DIR}/driver/vremu/bin/win64)
 # Valve's hand-skeleton sample (BSD-3, unchanged) gives the wands finger bones; see NOTICE.
 add_library(driver_vremu SHARED src/driver.cpp third_party/openvr-samples/hand_simulation.cpp)
 target_include_directories(driver_vremu SYSTEM PRIVATE third_party/openvr third_party/openvr-samples)
+target_link_libraries(driver_vremu PRIVATE d3d11 dxgi)
 set_target_properties(driver_vremu PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden
   RUNTIME_OUTPUT_DIRECTORY ${VREMU_BIN} LIBRARY_OUTPUT_DIRECTORY ${VREMU_BIN})
 foreach(cfg Debug Release RelWithDebInfo)

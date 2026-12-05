@@ -8,11 +8,13 @@
   dashboard. While the dashboard is open, games get no input.
 
 ### Fixed
-- The headset's refresh rate now matches the monitor its window is on (`refreshRate` 0, the
-  new default). It was a fixed 90 Hz while SteamVR drew at the monitor's 60 Hz, and
-  Half-Life: Alyx then stopped sending frames after its first one: SteamVR kept warping that
-  one frame, so the menu looked like a flat screen that stretched at the sides, appeared
-  upside down behind you, and never reacted.
+- The headset is now a virtual display that draws its own window, with frame timing from
+  vremu's own clock. In SteamVR's debug display mode the compositor timed frames off the
+  monitor, and on a real 60 Hz monitor that broke: Half-Life: Alyx drew a frame only now and
+  then, and SteamVR kept warping the stale one, so menus looked like a flat screen that
+  stretched at the sides, showed upside down behind you, and never reacted.
+- The refresh rate now matches the monitor the window is on (`refreshRate` 0, the new
+  default) instead of a fixed 90 Hz.
 - The controllers now have hand skeletons (Valve's BSD-3 hand-simulation sample: index
   finger on the trigger, the rest on the grip). Half-Life: Alyx drives its hands and menu
   pointer from the skeleton; without one its hands stayed put and its menus couldn't be used.
