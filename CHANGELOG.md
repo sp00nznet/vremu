@@ -24,6 +24,10 @@
   stretched at the sides, showed upside down behind you, and never reacted.
 - The refresh rate now matches the monitor the window is on (`refreshRate` 0, the new
   default) instead of a fixed 90 Hz.
+- Hands point where you aim. The finger skeleton came from Valve's sample, which places the
+  wrist for an Index controller (it points 40 deg below its pose); on our Vive wands Half-Life:
+  Alyx drew the hands pointing at the floor, so its menu pointer and buttons missed. The
+  sample's unset aux bones are now zeroed too.
 - The controllers now have hand skeletons (Valve's BSD-3 hand-simulation sample: index
   finger on the trigger, the rest on the grip). Half-Life: Alyx drives its hands and menu
   pointer from the skeleton; without one its hands stayed put and its menus couldn't be used.

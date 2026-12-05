@@ -790,9 +790,21 @@ public:
     // Index finger follows the trigger, the other three the grip; the thumb rests on the pad.
     void Fingers(bool trig, bool g) {
         float rest = g ? 1.0f : 0.3f, index = trig ? 1.0f : 0.0f;
-        VRBoneTransform_t bones[eBone_Count];
+        VRBoneTransform_t bones[eBone_Count] = {};
+        for (auto &b : bones) b.orientation.w = 1;  // the sample leaves the aux bones unset
         hand.ComputeSkeletonTransforms(left ? TrackedControllerRole_LeftHand : TrackedControllerRole_RightHand,
                                        {0.5f, index, rest, rest, rest}, {0, 0, 0, 0, 0}, bones);
+        // The sample places the wrist for a Valve Index controller, which points (its render
+        // model's "tip") 40 deg below its /pose/raw -Z. A Vive wand points along -Z, and our poses
+        // aim -Z at what you look at, so turn the hand up 40 deg about X. Without this, games that
+        // draw the hand from the skeleton (Half-Life: Alyx) point it at the floor.
+        const float c = 0.9396926f, s = 0.3420201f;  // cos, sin of 20 deg: a 40 deg turn
+        VRBoneTransform_t &w = bones[eBone_Wrist];
+        HmdQuaternionf_t q = w.orientation;
+        w.orientation = {c * q.w - s * q.x, c * q.x + s * q.w, c * q.y - s * q.z, c * q.z + s * q.y};
+        float y = w.position.v[1], z = w.position.v[2], c2 = 0.7660444f, s2 = 0.6427876f;  // cos, sin 40
+        w.position.v[1] = c2 * y - s2 * z;
+        w.position.v[2] = s2 * y + c2 * z;
         VRDriverInput()->UpdateSkeletonComponent(skeleton, VRSkeletalMotionRange_WithController, bones, eBone_Count);
         VRDriverInput()->UpdateSkeletonComponent(skeleton, VRSkeletalMotionRange_WithoutController, bones, eBone_Count);
     }
