@@ -11,6 +11,16 @@ dashboard, both controllers track and point, and an OpenVR test app's frames rea
 The Lab and Half-Life: Alyx both start and render. Playing them with mouse and keyboard is next (ROADMAP). Not supported: Linux and macOS
 (Valve dropped SteamVR for macOS in 2020).
 
+### Tested games
+
+| Game | Result |
+|---|---|
+| King Kaiju | Starts and renders; both hands track. Uses SteamVR's stock Vive bindings. |
+| Pierhead Arcade | Starts and renders the main menu; both hands track. Uses SteamVR's stock Vive bindings. |
+
+Only games that use SteamVR (OpenVR) can work. Games built only for the Oculus SDK, such as
+Shufflepuck Cantina Deluxe, never talk to SteamVR.
+
 ## Screenshots
 
 The SteamVR dashboard in the vremu window, with both emulated Vive wands and the right hand's laser:

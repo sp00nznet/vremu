@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- README: tested-games table (King Kaiju and Pierhead Arcade work).
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
