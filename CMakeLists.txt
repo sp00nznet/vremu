@@ -9,8 +9,9 @@ endif()
 # The SteamVR driver folder is driver/vremu; the library goes in its bin/win64 dir.
 set(VREMU_BIN ${CMAKE_SOURCE_DIR}/driver/vremu/bin/win64)
 
-add_library(driver_vremu SHARED src/driver.cpp)
-target_include_directories(driver_vremu SYSTEM PRIVATE third_party/openvr)
+# Valve's hand-skeleton sample (BSD-3, unchanged) gives the wands finger bones; see NOTICE.
+add_library(driver_vremu SHARED src/driver.cpp third_party/openvr-samples/hand_simulation.cpp)
+target_include_directories(driver_vremu SYSTEM PRIVATE third_party/openvr third_party/openvr-samples)
 set_target_properties(driver_vremu PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden
   RUNTIME_OUTPUT_DIRECTORY ${VREMU_BIN} LIBRARY_OUTPUT_DIRECTORY ${VREMU_BIN})
 foreach(cfg Debug Release RelWithDebInfo)
@@ -18,7 +19,8 @@ foreach(cfg Debug Release RelWithDebInfo)
   set_target_properties(driver_vremu PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${CFG} ${VREMU_BIN} LIBRARY_OUTPUT_DIRECTORY_${CFG} ${VREMU_BIN})
 endforeach()
 if(MSVC)
-  target_compile_options(driver_vremu PRIVATE /W4)
+  set_source_files_properties(src/driver.cpp PROPERTIES COMPILE_OPTIONS /W4)
+  set_source_files_properties(third_party/openvr-samples/hand_simulation.cpp PROPERTIES COMPILE_OPTIONS /W0)  # upstream code
   set_property(TARGET driver_vremu PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")  # no VC++ redist needed
 endif()
 

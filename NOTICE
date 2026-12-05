@@ -2,3 +2,6 @@ vremu includes third-party code:
 
 Path                                 Upstream                                   Version   License
 third_party/openvr/openvr_driver.h   https://github.com/ValveSoftware/openvr    v2.15.6   BSD-3-Clause (LICENSES/openvr-BSD-3-Clause.txt)
+third_party/openvr-samples/         https://github.com/ValveSoftware/openvr    89a78f2224fa  BSD-3-Clause (LICENSES/openvr-BSD-3-Clause.txt)
+  (samples/drivers/drivers/handskeletonsimulation/src/hand_simulation.{h,cpp} and
+   samples/drivers/utils/vrmath/vrmath.h, unchanged)

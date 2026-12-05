@@ -7,6 +7,7 @@
 // share the whole window and IPD is 0, so the window shows one clean flat view.
 #include <openvr_driver.h>
 #include "vmath.h"
+#include "hand_simulation.h"  // Valve sample (third_party/openvr-samples): finger bones from curls
 
 #include <chrono>
 #include <cstdio>
@@ -294,7 +295,8 @@ public:
     explicit Wand(bool left) : left(left) {}
     bool left;
     uint32_t id = k_unTrackedDeviceIndexInvalid;
-    VRInputComponentHandle_t sys, menu, grip, trigClick, trigValue, padX, padY, padTouch, padClick, haptic;
+    VRInputComponentHandle_t sys, menu, grip, trigClick, trigValue, padX, padY, padTouch, padClick, haptic, skeleton;
+    MyHandSimulation hand;
     DriverPose_t pose = MakePose({0, 1.4, -0.4}, {1, 0, 0, 0});
 
     EVRInitError Activate(uint32_t objectId) override {
@@ -321,6 +323,14 @@ public:
         in->CreateBooleanComponent(c, "/input/trackpad/touch", &padTouch);
         in->CreateBooleanComponent(c, "/input/trackpad/click", &padClick);
         in->CreateHapticComponent(c, "/output/haptic", &haptic);
+        // A hand skeleton, as real Vive wands get one: Half-Life: Alyx places and draws its hands
+        // (and its menu pointer) from it, and without one the hands hang still and nothing can
+        // be pointed at.
+        EVRInputError err = in->CreateSkeletonComponent(c, left ? "/input/skeleton/left" : "/input/skeleton/right",
+                                    left ? "/skeleton/hand/left" : "/skeleton/hand/right", "/pose/raw",
+                                    VRSkeletalTracking_Estimated, nullptr, 0, &skeleton);
+        if (err != VRInputError_None) Log("vremu: %s hand skeleton failed (error %d)\n", left ? "left" : "right", int(err));
+        Fingers(false, false);  // SteamVR wants skeleton data right away
         return VRInitError_None;
     }
     void Deactivate() override { id = k_unTrackedDeviceIndexInvalid; }
@@ -329,8 +339,19 @@ public:
     void DebugRequest(const char *, char *resp, uint32_t size) override { if (size) resp[0] = 0; }
     DriverPose_t GetPose() override { return pose; }
 
+    // Index finger follows the trigger, the other three the grip; the thumb rests on the pad.
+    void Fingers(bool trig, bool g) {
+        float rest = g ? 1.0f : 0.3f, index = trig ? 1.0f : 0.0f;
+        VRBoneTransform_t bones[eBone_Count];
+        hand.ComputeSkeletonTransforms(left ? TrackedControllerRole_LeftHand : TrackedControllerRole_RightHand,
+                                       {0.5f, index, rest, rest, rest}, {0, 0, 0, 0, 0}, bones);
+        VRDriverInput()->UpdateSkeletonComponent(skeleton, VRSkeletalMotionRange_WithController, bones, eBone_Count);
+        VRDriverInput()->UpdateSkeletonComponent(skeleton, VRSkeletalMotionRange_WithoutController, bones, eBone_Count);
+    }
+
     void Buttons(bool s, bool m, bool g, bool trig, float px, float py, bool pclick) {
         auto in = VRDriverInput();
+        Fingers(trig, g);
         bool touch = px != 0 || py != 0 || pclick;
         in->UpdateBooleanComponent(sys, s, 0);
         in->UpdateBooleanComponent(menu, m, 0);
