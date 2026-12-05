@@ -4,6 +4,10 @@
 
 ### Added
 - README: tested-games table (King Kaiju and Pierhead Arcade work).
+- The headset window has a menu bar. Video: window size presets, fullscreen (also F11),
+  field of view. Controls: key bindings (rebind every key and mouse button), mouse
+  faster/slower, invert Y. The window remembers its position and size, and keeps the
+  render's aspect while resized.
 - Esc presses the right controller's system button, which opens and closes the SteamVR
   dashboard. While the dashboard is open, games get no input.
 

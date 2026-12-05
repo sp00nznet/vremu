@@ -48,6 +48,8 @@ Half-Life: Alyx's start area (step onto the footprints), running on vremu:
 4. Start SteamVR. A window opens showing what the "headset" sees, at its configured place
    and size (1280x720 at 100,100).
 5. Click into the window and press **F8** to capture the mouse. Press F8 again to let go.
+   Drag the window by its title bar and resize it from its edges; it reopens where you left it.
+   **F11** toggles fullscreen.
 
 ### Step by step
 
@@ -88,6 +90,12 @@ headset, unplug it or SteamVR may pick it over vremu.
 | E / Q | Left trigger / left grip |
 | Tab | Left menu button |
 
+Every key above can be rebound: release the mouse (F8), then **Controls > Key bindings** in
+the window's menu. Pick an action, press Change, press the new key or mouse button. The
+Controls menu also has mouse faster/slower and invert Y. The **Video** menu has window size
+presets, fullscreen and the field of view (applies the next time SteamVR starts). F8 and F11
+can't be rebound.
+
 vremu also gives SteamVR a ready-made 4x4 m play area, so SteamVR never asks for room setup.
 
 If the game ignores the trigger, the SteamVR dashboard is probably open somewhere around you
@@ -101,8 +109,9 @@ SteamVR's controller binding screen can remap any of it.
 Settings live in SteamVR's `steamvr.vrsettings` under `driver_vremu`
 (defaults: `driver/vremu/resources/settings/default.vrsettings`): window position and size,
 `monoView` (one flat view, default) or side-by-side stereo, field of view, `refreshRate`
-(0, the default, matches the monitor under the window), mouse sensitivity,
-standing height.
+(0, the default, matches the monitor under the window), mouse sensitivity, `invertMouseY`,
+standing height, and the key bindings (`key_<action>`, Windows virtual-key codes). The window's
+menus write these for you.
 
 ## Building from source
 

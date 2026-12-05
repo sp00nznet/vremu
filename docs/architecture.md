@@ -45,7 +45,9 @@ mouse movement: a message-only window on its own thread registers for WM_INPUT w
 `RIDEV_INPUTSINK`, so it gets device counts (no pointer acceleration) whichever window has
 focus. The window thread also owns the headset window. The cursor is still parked on the
 headset window (and hidden there) so clicks land there. All input is
-ignored until F8 captures the mouse.
+ignored until F8 captures the mouse. Keys are looked up through a bindings table (`g_keys`:
+action id, label, default key), which the Controls > Key bindings window edits and saves as
+`key_<id>`; F8 and F11 are fixed.
 
 ## Where the knowledge came from
 

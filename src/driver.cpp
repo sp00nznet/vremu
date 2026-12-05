@@ -18,6 +18,8 @@
 #include <atomic>
 #include <thread>
 #include <vector>
+#include <string>
+#include <cmath>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -62,27 +64,303 @@ static bool SettingB(const char *key, bool fallback) {
 
 // ---------------------------------------------------------------- input
 
+// Key bindings. The game loop asks about actions (K_W is "walk forward", whatever key that is
+// bound to). Rebound in the window's Controls > Key bindings, saved as driver_vremu/key_<id>.
+// F8 (capture) and F11 (fullscreen) are fixed, so a bad binding can't lock you in.
+enum {
+    K_W, K_S, K_A, K_D, K_C, K_PGUP, K_PGDN, K_HOME, K_ALT, K_Z, K_R, K_F,
+    M_LEFT, M_RIGHT, M_MIDDLE, K_SPACE, K_I, K_K, K_J, K_L, K_ENTER, K_ESC,
+    K_UP, K_DOWN, K_LEFT, K_RIGHT, K_SHIFT, K_E, K_Q, K_TAB, K_COUNT
+};
+struct Key { const char *id; const wchar_t *what; int def; std::atomic<int> vk; };
+static Key g_keys[K_COUNT] = {
+    {"walkForward", L"Walk forward", 'W'}, {"walkBack", L"Walk back", 'S'},
+    {"stepLeft", L"Step left", 'A'}, {"stepRight", L"Step right", 'D'},
+    {"crouch", L"Crouch (toggle)", 'C'}, {"taller", L"Stand taller", VK_PRIOR}, {"shorter", L"Stand shorter", VK_NEXT},
+    {"recenter", L"Recenter view", VK_HOME},
+    {"moveRightHand", L"Hold: mouse moves the right hand", VK_LMENU}, {"moveLeftHand", L"Hold: mouse moves the left hand", 'Z'},
+    {"reachOut", L"Right hand: reach out", 'R'}, {"reachIn", L"Right hand: pull in", 'F'},
+    {"rightTrigger", L"Right trigger", VK_LBUTTON}, {"rightGrip", L"Right grip", VK_RBUTTON},
+    {"rightPadClick", L"Right trackpad click", VK_MBUTTON}, {"rightPadClick2", L"Right trackpad click (second key)", VK_SPACE},
+    {"rightPadUp", L"Right trackpad up", 'I'}, {"rightPadDown", L"Right trackpad down", 'K'},
+    {"rightPadLeft", L"Right trackpad left", 'J'}, {"rightPadRight", L"Right trackpad right", 'L'},
+    {"rightMenu", L"Right menu button", VK_RETURN}, {"system", L"System button (SteamVR dashboard)", VK_ESCAPE},
+    {"leftPadUp", L"Left trackpad up (game movement)", VK_UP}, {"leftPadDown", L"Left trackpad down", VK_DOWN},
+    {"leftPadLeft", L"Left trackpad left", VK_LEFT}, {"leftPadRight", L"Left trackpad right", VK_RIGHT},
+    {"leftPadClick", L"Left trackpad click", VK_LSHIFT}, {"leftTrigger", L"Left trigger", 'E'},
+    {"leftGrip", L"Left grip", 'Q'}, {"leftMenu", L"Left menu button", VK_TAB},
+};
+
+static void LoadKeys() {
+    for (Key &k : g_keys) k.vk = SettingI((std::string("key_") + k.id).c_str(), k.def);
+}
+static void SaveKey(Key &k, int vk) {
+    k.vk = vk;
+    VRSettings()->SetInt32(kSection, (std::string("key_") + k.id).c_str(), vk);
+}
+
+static std::wstring KeyName(int vk) {
+    switch (vk) {
+    case VK_LBUTTON: return L"Left mouse button";
+    case VK_RBUTTON: return L"Right mouse button";
+    case VK_MBUTTON: return L"Middle mouse button";
+    case VK_XBUTTON1: return L"Mouse button 4";
+    case VK_XBUTTON2: return L"Mouse button 5";
+    case VK_LMENU: return L"Left Alt";
+    case VK_RMENU: return L"Right Alt";
+    case VK_LSHIFT: return L"Left Shift";
+    case VK_RSHIFT: return L"Right Shift";
+    case VK_LCONTROL: return L"Left Ctrl";
+    case VK_RCONTROL: return L"Right Ctrl";
+    }
+    LONG sc = LONG(MapVirtualKeyW(UINT(vk), MAPVK_VK_TO_VSC)) << 16;
+    switch (vk) {  // keys on the extended block, which GetKeyNameText would name as numpad keys
+    case VK_PRIOR: case VK_NEXT: case VK_END: case VK_HOME: case VK_LEFT: case VK_UP: case VK_RIGHT:
+    case VK_DOWN: case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_NUMLOCK: sc |= 1 << 24;
+    }
+    wchar_t buf[64];
+    return GetKeyNameTextW(sc, buf, 64) > 0 ? buf : L"Key " + std::to_wstring(vk);
+}
+
 // One frame of desktop input. Keys are only reported while the mouse is captured (F8),
 // so typing in another window never presses a controller button.
 struct Input {
     bool captured = false;
     double mouseDx = 0, mouseDy = 0;
-    bool key(int vk) const;
+    bool key(int action) const { return captured && (GetAsyncKeyState(g_keys[action].vk) & 0x8000); }
 };
 
-bool Input::key(int vk) const { return captured && (GetAsyncKeyState(vk) & 0x8000); }
+// Live settings the window's menus change (and save) while the game loop reads them.
+static std::atomic<float> g_sens{0.0025f};
+static std::atomic<bool> g_invertY{false};
+
+// ---------------------------------------------------------------- the headset window
 
 // The headset window, ours: the headset's frames are copied into it (Hmd::Present). It lives
-// on the window thread below, together with the raw-mouse window. Closing it does nothing;
-// it goes away with SteamVR.
+// on the window thread below, together with the raw-mouse window, and has a menu bar for the
+// video and control settings. Closing it does nothing; it goes away with SteamVR.
 static std::atomic<HWND> g_headset{nullptr};
 static std::atomic<bool> g_captured{false};  // hide the cursor over the window while captured
+static HMENU g_menu = nullptr;
+static double g_aspect = 16.0 / 9.0;  // the render's aspect; window resizes keep it
+static const UINT WM_APP_FULLSCREEN = WM_APP + 1;
+enum { ID_SIZE = 100, ID_FULLSCREEN = 110, ID_FOV = 120, ID_KEYS = 200, ID_FASTER, ID_SLOWER, ID_INVERT };
+static const int kSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}};
+static const int kFovs[] = {90, 100, 110, 120};
+
+static void SaveWindowRect(HWND hw) {
+    if (!(GetWindowLongW(hw, GWL_STYLE) & WS_CAPTION) || IsIconic(hw) || IsZoomed(hw)) return;
+    RECT r;
+    GetClientRect(hw, &r);
+    MapWindowPoints(hw, nullptr, reinterpret_cast<POINT *>(&r), 2);
+    VRSettings()->SetInt32(kSection, "windowX", r.left);
+    VRSettings()->SetInt32(kSection, "windowY", r.top);
+    VRSettings()->SetInt32(kSection, "windowWidth", r.right - r.left);
+    VRSettings()->SetInt32(kSection, "windowHeight", r.bottom - r.top);
+}
+
+// Borderless fullscreen on the window's monitor, and back (F11).
+static void ToggleFullscreen(HWND hw) {
+    static WINDOWPLACEMENT before{sizeof before};
+    LONG style = GetWindowLongW(hw, GWL_STYLE);
+    MONITORINFO mi{sizeof mi};
+    if (style & WS_CAPTION) {
+        if (!GetWindowPlacement(hw, &before) || !GetMonitorInfoW(MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        SetMenu(hw, nullptr);
+        SetWindowLongW(hw, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        SetWindowPos(hw, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+    } else {
+        SetWindowLongW(hw, GWL_STYLE, (style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW);
+        SetMenu(hw, g_menu);
+        SetWindowPlacement(hw, &before);
+        SetWindowPos(hw, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    CheckMenuItem(g_menu, ID_FULLSCREEN, (style & WS_CAPTION) ? MF_CHECKED : MF_UNCHECKED);
+}
+
+static void SetClientSize(HWND hw, int w, int h) {
+    if (!(GetWindowLongW(hw, GWL_STYLE) & WS_CAPTION)) ToggleFullscreen(hw);
+    ShowWindow(hw, SW_RESTORE);
+    RECT r{0, 0, w, h};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, TRUE, 0, GetDpiForWindow(hw));
+    SetWindowPos(hw, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    SaveWindowRect(hw);
+}
+
+static void ShowKeyBindings(HWND owner);
 
 static LRESULT CALLBACK HeadsetWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE) return 0;
-    if (msg == WM_ERASEBKGND) return 1;
-    if (msg == WM_SETCURSOR && g_captured && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+    switch (msg) {
+    case WM_CLOSE: return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_SETCURSOR:
+        if (g_captured && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+        break;
+    case WM_KEYDOWN:
+        if (wp == VK_F11 && !g_captured) ToggleFullscreen(hw);  // while captured, PollInput sees F11
+        return 0;
+    case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_SYSCHAR:
+        if (wp == VK_MENU || wp == VK_F10 || msg == WM_SYSCHAR) return 0;  // Alt moves a hand; don't open the menu
+        break;
+    case WM_APP_FULLSCREEN: ToggleFullscreen(hw); return 0;
+    case WM_EXITSIZEMOVE: SaveWindowRect(hw); return 0;
+    case WM_SIZING: {  // keep the render's aspect while dragging an edge
+        RECT &r = *reinterpret_cast<RECT *>(lp), frame{0, 0, 0, 0};
+        AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, 0, GetDpiForWindow(hw));
+        int fw = frame.right - frame.left, fh = frame.bottom - frame.top;
+        int cw = r.right - r.left - fw, ch = r.bottom - r.top - fh;
+        if (wp == WMSZ_TOP || wp == WMSZ_BOTTOM) cw = int(ch * g_aspect + 0.5);
+        else ch = int(cw / g_aspect + 0.5);
+        if (wp == WMSZ_TOP || wp == WMSZ_TOPLEFT || wp == WMSZ_TOPRIGHT) r.top = r.bottom - ch - fh;
+        else r.bottom = r.top + ch + fh;
+        if (wp == WMSZ_LEFT || wp == WMSZ_TOPLEFT || wp == WMSZ_BOTTOMLEFT) r.left = r.right - cw - fw;
+        else r.right = r.left + cw + fw;
+        return TRUE;
+    }
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id >= ID_SIZE && id < ID_SIZE + 4) SetClientSize(hw, kSizes[id - ID_SIZE][0], kSizes[id - ID_SIZE][1]);
+        if (id == ID_FULLSCREEN) ToggleFullscreen(hw);
+        if (id >= ID_FOV && id < ID_FOV + 4) {
+            VRSettings()->SetFloat(kSection, "horizontalFovDegrees", float(kFovs[id - ID_FOV]));
+            CheckMenuRadioItem(g_menu, ID_FOV, ID_FOV + 3, id, MF_BYCOMMAND);
+            MessageBoxW(hw, L"The new field of view applies the next time SteamVR starts.", L"vremu", MB_OK | MB_ICONINFORMATION);
+        }
+        if (id == ID_KEYS) ShowKeyBindings(hw);
+        if (id == ID_FASTER || id == ID_SLOWER) {
+            g_sens = g_sens * (id == ID_FASTER ? 1.25f : 0.8f);
+            VRSettings()->SetFloat(kSection, "mouseSensitivity", g_sens);
+        }
+        if (id == ID_INVERT) {
+            g_invertY = !g_invertY;
+            VRSettings()->SetBool(kSection, "invertMouseY", g_invertY);
+            CheckMenuItem(g_menu, ID_INVERT, g_invertY ? MF_CHECKED : MF_UNCHECKED);
+        }
+        return 0;
+    }
+    }
     return DefWindowProcW(hw, msg, wp, lp);
+}
+
+static HMENU MakeMenu(float fovDeg) {
+    HMENU video = CreatePopupMenu(), controls = CreatePopupMenu(), bar = CreateMenu();
+    for (int i = 0; i < 4; i++)
+        AppendMenuW(video, MF_STRING, ID_SIZE + i, (L"Window " + std::to_wstring(kSizes[i][0]) + L" x " + std::to_wstring(kSizes[i][1])).c_str());
+    AppendMenuW(video, MF_STRING, ID_FULLSCREEN, L"Fullscreen\tF11");
+    AppendMenuW(video, MF_SEPARATOR, 0, nullptr);
+    for (int i = 0; i < 4; i++)
+        AppendMenuW(video, MF_STRING, ID_FOV + i, (L"Field of view " + std::to_wstring(kFovs[i]) + L"° (next SteamVR start)").c_str());
+    for (int i = 0; i < 4; i++)
+        if (std::abs(kFovs[i] - fovDeg) < 0.5f) CheckMenuRadioItem(video, ID_FOV, ID_FOV + 3, ID_FOV + i, MF_BYCOMMAND);
+    AppendMenuW(controls, MF_STRING, ID_KEYS, L"Key bindings...");
+    AppendMenuW(controls, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(controls, MF_STRING, ID_FASTER, L"Mouse faster");
+    AppendMenuW(controls, MF_STRING, ID_SLOWER, L"Mouse slower");
+    AppendMenuW(controls, MF_STRING | (g_invertY ? MF_CHECKED : 0), ID_INVERT, L"Invert mouse Y");
+    AppendMenuW(bar, MF_POPUP, UINT_PTR(video), L"&Video");
+    AppendMenuW(bar, MF_POPUP, UINT_PTR(controls), L"&Controls");
+    return bar;
+}
+
+// Controls > Key bindings: a list of actions and their keys. Pick one, press Change (or
+// double-click), then press the new key or mouse button. F8 cancels.
+static HWND g_keysWnd = nullptr;
+static int g_waitingFor = -1;  // action waiting for a key, or -1
+static bool g_downBefore[256];
+enum { IDC_LIST = 1, IDC_CHANGE, IDC_RESET, IDC_STATUS };
+
+static void FillKeyList(HWND list) {
+    int sel = int(SendMessageW(list, LB_GETCURSEL, 0, 0));
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (Key &k : g_keys) SendMessageW(list, LB_ADDSTRING, 0, LPARAM((std::wstring(k.what) + L"\t" + KeyName(k.vk)).c_str()));
+    SendMessageW(list, LB_SETCURSEL, sel, 0);
+}
+
+static void Status(HWND dlg, const std::wstring &s) { SetDlgItemTextW(dlg, IDC_STATUS, s.c_str()); }
+
+static LRESULT CALLBACK KeysWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    HWND list = GetDlgItem(hw, IDC_LIST);
+    switch (msg) {
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_CHANGE || (id == IDC_LIST && HIWORD(wp) == LBN_DBLCLK)) {
+            int sel = int(SendMessageW(list, LB_GETCURSEL, 0, 0));
+            if (sel < 0) { Status(hw, L"Pick an action first."); return 0; }
+            g_waitingFor = sel;
+            for (int vk = 1; vk < 256; vk++) g_downBefore[vk] = GetAsyncKeyState(vk) & 0x8000;
+            Status(hw, std::wstring(L"Press the new key or mouse button for \"") + g_keys[sel].what + L"\". F8 cancels.");
+            SetTimer(hw, 1, 15, nullptr);
+        }
+        if (id == IDC_RESET) {
+            for (Key &k : g_keys) SaveKey(k, k.def);
+            FillKeyList(list);
+            Status(hw, L"All keys are back to the defaults.");
+        }
+        return 0;
+    }
+    case WM_TIMER:  // watch every key and mouse button for a new press
+        for (int vk = 1; vk < 256 && g_waitingFor >= 0; vk++) {
+            bool down = GetAsyncKeyState(vk) & 0x8000;
+            bool fresh = down && !g_downBefore[vk];
+            g_downBefore[vk] = down;
+            // Skip the generic Shift/Ctrl/Alt codes; their left/right versions are reported too.
+            if (!fresh || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;
+            KillTimer(hw, 1);
+            if (vk == VK_F8 || vk == VK_F11) {
+                Status(hw, vk == VK_F8 ? L"Cancelled." : L"F11 is fullscreen; pick another key.");
+            } else {
+                SaveKey(g_keys[g_waitingFor], vk);
+                Status(hw, std::wstring(g_keys[g_waitingFor].what) + L": " + KeyName(vk));
+                FillKeyList(list);
+            }
+            g_waitingFor = -1;
+        }
+        return 0;
+    case WM_CLOSE: KillTimer(hw, 1); g_waitingFor = -1; DestroyWindow(hw); return 0;
+    case WM_DESTROY: g_keysWnd = nullptr; return 0;
+    }
+    return DefWindowProcW(hw, msg, wp, lp);
+}
+
+static void ShowKeyBindings(HWND owner) {
+    if (g_keysWnd) { SetForegroundWindow(g_keysWnd); return; }
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSW kc{};
+        kc.lpfnWndProc = KeysWndProc;
+        kc.hInstance = inst;
+        kc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
+        kc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+        kc.lpszClassName = L"vremu_keys";
+        registered = RegisterClassW(&kc) != 0;
+    }
+    UINT dpi = GetDpiForWindow(owner);
+    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+    RECT r{0, 0, px(520), px(560)};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi);
+    RECT o;  // centered over the headset window
+    GetWindowRect(owner, &o);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    g_keysWnd = CreateWindowExW(0, L"vremu_keys", L"vremu key bindings", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                                (o.left + o.right - w) / 2, std::max(o.top, (o.top + o.bottom - h) / 2), w, h, owner, nullptr, inst, nullptr);
+    NONCLIENTMETRICSW ncm{sizeof ncm};
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0, dpi);
+    static HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
+    HWND list = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
+                                WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT,
+                                px(10), px(10), px(500), px(450), g_keysWnd, HMENU(IDC_LIST), inst, nullptr);
+    int tab = 125;  // dialog units: the key column
+    SendMessageW(list, LB_SETTABSTOPS, 1, LPARAM(&tab));
+    HWND change = CreateWindowExW(0, L"BUTTON", L"Change...", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                                  px(10), px(470), px(120), px(30), g_keysWnd, HMENU(IDC_CHANGE), inst, nullptr);
+    HWND reset = CreateWindowExW(0, L"BUTTON", L"Reset all", WS_CHILD | WS_VISIBLE,
+                                 px(140), px(470), px(120), px(30), g_keysWnd, HMENU(IDC_RESET), inst, nullptr);
+    HWND status = CreateWindowExW(0, L"STATIC", L"Pick an action, then Change (or double-click it).", WS_CHILD | WS_VISIBLE,
+                                  px(10), px(512), px(500), px(40), g_keysWnd, HMENU(IDC_STATUS), inst, nullptr);
+    for (HWND c : {list, change, reset, status}) SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
+    FillKeyList(list);
 }
 
 // Mouse movement comes from raw input: device counts, before Windows applies pointer
@@ -111,7 +389,8 @@ static LRESULT CALLBACK RawWndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 
 // One thread owns both windows: the headset window (client area w x h at x,y, in physical
 // pixels) and the message-only raw-mouse window.
-static void StartWindows(int x, int y, int w, int h) {
+static void StartWindows(int x, int y, int w, int h, float fovDeg) {
+    g_aspect = double(w) / h;
     g_rawThread = std::thread([=] {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -131,10 +410,14 @@ static void StartWindows(int x, int y, int w, int h) {
         hc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
         hc.lpszClassName = L"vremu_headset";
         RegisterClassW(&hc);
-        RECT r{x, y, x + w, y + h};
-        AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
-        g_headset = CreateWindowExW(0, hc.lpszClassName, L"Headset Window", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                    r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+        g_menu = MakeMenu(fovDeg);
+        g_headset = CreateWindowExW(0, hc.lpszClassName, L"vremu  (F8: capture the mouse, F11: fullscreen)", WS_OVERLAPPEDWINDOW,
+                                    x, y, w, h, nullptr, g_menu, inst, nullptr);
+        if (g_headset) {  // now the frame can be sized for the DPI of the monitor it landed on
+            RECT r{x, y, x + w, y + h};
+            AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, TRUE, 0, GetDpiForWindow(g_headset));
+            SetWindowPos(g_headset, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         if (!g_headset) Log("vremu: headset window failed (error %lu)\n", GetLastError());
         // SteamVR starts vrserver hidden, and Windows applies that to the process's first
         // ShowWindow; the second one is ours.
@@ -143,7 +426,12 @@ static void StartWindows(int x, int y, int w, int h) {
 
         g_rawThreadId = GetCurrentThreadId();
         MSG m;
-        while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            if (g_keysWnd && IsDialogMessageW(g_keysWnd, &m)) continue;
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (g_keysWnd) DestroyWindow(g_keysWnd);
         if (HWND head = g_headset.exchange(nullptr)) DestroyWindow(head);
         if (hw) DestroyWindow(hw);
         UnregisterClassW(hc.lpszClassName, inst);
@@ -168,9 +456,13 @@ static void PollInput(Input &in) {
         Log("vremu: mouse %s\n", in.captured ? "captured (F8 to release)" : "released");
     }
     f8Was = f8;
+    static bool f11Was = false;
+    bool f11 = GetAsyncKeyState(VK_F11) & 0x8000;
+    if (f11 && !f11Was && in.captured && g_headset) PostMessageW(g_headset, WM_APP_FULLSCREEN, 0, 0);
+    f11Was = f11;
     // Always drain, so movement made while released doesn't land all at once on capture.
     in.mouseDx = g_rawDx.exchange(0);
-    in.mouseDy = g_rawDy.exchange(0);
+    in.mouseDy = g_rawDy.exchange(0) * (g_invertY ? -1.0 : 1.0);
     if (!in.captured) { in.mouseDx = in.mouseDy = 0; return; }
     // Keep the cursor parked on the headset window so clicks land there, not on the desktop.
     auto oldCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -179,13 +471,6 @@ static void PollInput(Input &in) {
     SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     SetThreadDpiAwarenessContext(oldCtx);
 }
-enum {
-    K_W = 'W', K_A = 'A', K_S = 'S', K_D = 'D', K_Q = 'Q', K_E = 'E', K_R = 'R', K_F = 'F',
-    K_Z = 'Z', K_C = 'C', K_I = 'I', K_J = 'J', K_K = 'K', K_L = 'L',
-    K_TAB = VK_TAB, K_SHIFT = VK_LSHIFT, K_SPACE = VK_SPACE, K_ALT = VK_LMENU, K_ENTER = VK_RETURN,
-    K_UP = VK_UP, K_DOWN = VK_DOWN, K_LEFT = VK_LEFT, K_RIGHT = VK_RIGHT, K_PGUP = VK_PRIOR, K_PGDN = VK_NEXT, K_HOME = VK_HOME, K_ESC = VK_ESCAPE,
-    M_LEFT = VK_LBUTTON, M_RIGHT = VK_RBUTTON, M_MIDDLE = VK_MBUTTON,
-};
 
 // ---------------------------------------------------------------- shared state
 
@@ -533,13 +818,15 @@ class Provider : public IServerTrackedDeviceProvider {
     Wand *wand[2] = {};
     Input input;
     Body body;
-    float sens = 0.0025f, moveSpeed = 1.5f;
+    float moveSpeed = 1.5f;
     std::chrono::steady_clock::time_point last;
 
 public:
     EVRInitError Init(IVRDriverContext *ctx) override {
         VR_INIT_SERVER_DRIVER_CONTEXT(ctx);
-        sens = SettingF("mouseSensitivity", sens);
+        g_sens = SettingF("mouseSensitivity", g_sens);
+        g_invertY = SettingB("invertMouseY", false);
+        LoadKeys();
         moveSpeed = SettingF("headMoveSpeed", moveSpeed);
         body.standHeight = body.head.y = SettingF("standingHeight", 1.7f);
         hmd = new Hmd();
@@ -549,7 +836,7 @@ public:
         VRServerDriverHost()->TrackedDeviceAdded("vremu-left", TrackedDeviceClass_Controller, wand[0]);
         VRServerDriverHost()->TrackedDeviceAdded("vremu-right", TrackedDeviceClass_Controller, wand[1]);
         last = std::chrono::steady_clock::now();
-        StartWindows(hmd->wx, hmd->wy, hmd->ww, hmd->wh);
+        StartWindows(hmd->wx, hmd->wy, hmd->ww, hmd->wh, hmd->fovDeg);
         Log("vremu: ready. Press F8 to capture the mouse.\n");
         return VRInitError_None;
     }
@@ -582,6 +869,7 @@ public:
             h.x = std::clamp(h.x + in.mouseDx * 0.0008, -0.6, 0.6);
             h.y = std::clamp(h.y - in.mouseDy * 0.0008, -0.7, 0.4);
         } else {
+            double sens = g_sens;
             body.yaw -= in.mouseDx * sens;
             body.pitch = std::clamp(body.pitch - in.mouseDy * sens, -1.5, 1.5);
         }
