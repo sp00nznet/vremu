@@ -913,7 +913,11 @@ public:
         // Q grip, Tab menu.
         float lx = float(in.key(P_RIGHT) - in.key(P_LEFT)), ly = float(in.key(P_UP) - in.key(P_DOWN));
         if (lx && ly) { lx *= 0.7071f; ly *= 0.7071f; }  // diagonals stay on the pad's unit circle
-        wand[0]->Buttons(false, in.key(K_TAB), in.key(K_Q), in.key(K_E), lx, ly, in.key(K_SHIFT));
+        // Moving also presses the pad: Vive games (Half-Life: Alyx among them) walk on pad click
+        // and take the direction from the touch position, so touch alone never moves you.
+        // ponytail: games that move on touch alone and teleport on click would teleport here;
+        // add a setting if one turns up.
+        wand[0]->Buttons(false, in.key(K_TAB), in.key(K_Q), in.key(K_E), lx, ly, in.key(K_SHIFT) || lx || ly);
         // Right wand: LMB trigger, RMB grip, IJKL trackpad, MMB/Space pad click, Enter menu,
         // Esc system button (opens and closes the SteamVR dashboard).
         float rx = float(in.key(K_L) - in.key(K_J)), ry = float(in.key(K_I) - in.key(K_K));

@@ -12,8 +12,8 @@
   dashboard. While the dashboard is open, games get no input.
 
 ### Changed
-- WASD now drives the game's own movement (left trackpad), which climbs stairs and stops at
-  walls; the arrow keys take over room-scale stepping. Walking far in room-scale went through
+- WASD now drives the game's own movement (left trackpad, touched and pressed, since Vive
+  games walk on pad click), which climbs stairs and stops at walls; the arrow keys take over room-scale stepping. Walking far in room-scale went through
   walls and never climbed stairs (Half-Life: Alyx left you too low to reach things).
 
 ### Fixed

@@ -75,7 +75,7 @@ headset, unplug it or SteamVR may pick it over vremu.
 |---|---|
 | F8 | Capture / release the mouse. Nothing reaches the game while released. |
 | Mouse | Look (both hands follow your aim) |
-| W A S D | Move with the game's own locomotion (left trackpad): climbs stairs, stops at walls |
+| W A S D | Move with the game's own locomotion (left trackpad, pressed): climbs stairs, stops at walls |
 | C | Crouch toggle. PgUp / PgDn: standing height |
 | Home | Back to the middle of the play area, looking ahead |
 | Hold Alt + mouse | Move the right hand. Hold Z + mouse: the left hand |
