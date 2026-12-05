@@ -100,7 +100,8 @@ SteamVR's controller binding screen can remap any of it.
 
 Settings live in SteamVR's `steamvr.vrsettings` under `driver_vremu`
 (defaults: `driver/vremu/resources/settings/default.vrsettings`): window position and size,
-`monoView` (one flat view, default) or side-by-side stereo, field of view, mouse sensitivity,
+`monoView` (one flat view, default) or side-by-side stereo, field of view, `refreshRate`
+(0, the default, matches the monitor under the window), mouse sensitivity,
 standing height.
 
 ## Building from source

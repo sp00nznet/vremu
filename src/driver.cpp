@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -203,7 +204,34 @@ public:
         rw = SettingI("renderWidth", mono ? ww : ww / 2); rh = SettingI("renderHeight", wh);
         fovDeg = SettingF("horizontalFovDegrees", 100);
         ipd = mono ? 0.0f : SettingF("ipdMeters", 0.063f);
-        hz = SettingF("refreshRate", 90);
+        // 0 = the refresh rate of the monitor under the window. The compositor presents at the
+        // monitor's rate; claiming more (90 on a 60 Hz screen) makes Half-Life: Alyx stop
+        // submitting after its first frame, leaving SteamVR to warp that one stale frame.
+        hz = SettingF("refreshRate", 0);
+        if (hz <= 0) hz = MonitorHz(wx, wy, ww, wh);
+    }
+    static float MonitorHz(int x, int y, int w, int h) {
+        RECT r{x, y, x + w, y + h};
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof mi;
+        if (!GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi)) return 60.0f;
+        // The exact rate (59.94, not the 59 EnumDisplaySettings rounds down to) from the display path.
+        UINT32 np = 0, nm = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) == ERROR_SUCCESS) {
+            std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+            std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(), nullptr) == ERROR_SUCCESS)
+                for (UINT32 i = 0; i < np; i++) {
+                    DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+                    src.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof src, paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id};
+                    auto rr = paths[i].targetInfo.refreshRate;
+                    if (DisplayConfigGetDeviceInfo(&src.header) == ERROR_SUCCESS && wcscmp(src.viewGdiDeviceName, mi.szDevice) == 0 && rr.Denominator)
+                        return float(double(rr.Numerator) / rr.Denominator);
+                }
+        }
+        DEVMODEW dm{};
+        dm.dmSize = sizeof dm;
+        return EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 ? float(dm.dmDisplayFrequency) : 60.0f;
     }
 
     EVRInitError Activate(uint32_t objectId) override {
@@ -247,7 +275,7 @@ public:
         // Games pause when presence is false (headset "taken off"), so report it always on.
         VRDriverInput()->CreateBooleanComponent(c, "/proximity", &proximity);
         VRDriverInput()->UpdateBooleanComponent(proximity, true, 0);
-        Log("vremu: HMD window %dx%d at %d,%d, %s, %.0f deg\n", ww, wh, wx, wy, mono ? "mono" : "stereo", fovDeg);
+        Log("vremu: HMD window %dx%d at %d,%d, %s, %.0f deg, %.2f Hz\n", ww, wh, wx, wy, mono ? "mono" : "stereo", fovDeg, hz);
         return VRInitError_None;
     }
     void Deactivate() override { id = k_unTrackedDeviceIndexInvalid; }

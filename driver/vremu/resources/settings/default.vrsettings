@@ -8,7 +8,7 @@
     "monoView": true,
     "horizontalFovDegrees": 100.0,
     "ipdMeters": 0.063,
-    "refreshRate": 90.0,
+    "refreshRate": 0.0,
     "mouseSensitivity": 0.0025,
     "headMoveSpeed": 1.5,
     "standingHeight": 1.7
