@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 - README: tested-games table (King Kaiju and Pierhead Arcade work).
 - The headset window has a menu bar. Video: window size presets, fullscreen (also F11),
@@ -13,8 +15,9 @@
 
 ### Changed
 - WASD now drives the game's own movement (left trackpad, touched and pressed, since Vive
-  games walk on pad click), which climbs stairs and stops at walls; the arrow keys take over room-scale stepping. Walking far in room-scale went through
-  walls and never climbed stairs (Half-Life: Alyx left you too low to reach things).
+  games walk on pad click), which climbs stairs and stops at walls; the arrow keys take over
+  room-scale stepping. Walking far in room-scale went through walls and never climbed stairs
+  (Half-Life: Alyx left you too low to reach things).
 
 ### Fixed
 - The headset is now a virtual display that draws its own window, with frame timing from
